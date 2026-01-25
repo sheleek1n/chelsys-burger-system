@@ -31,3 +31,8 @@ dist-ssr
 # Build outputs
 build
 out
+release
+
+# Electron compiled files
+electron/*.js
+electron/*.js.map
