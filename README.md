@@ -1,5 +1,6 @@
 # Restaurant Management System UI
 
+<<<<<<< HEAD
 This is a code bundle for Restaurant Management System UI. The original project is available at https://www.figma.com/design/LO7kWVgFyF821NHYbYgDl1/Restaurant-Management-System-UI.
 
 ## Installation
@@ -47,3 +48,6 @@ The built applications will be in the `release` folder.
 - `electron/` - Electron main process files
 - `dist/` - Built web application (created after `npm run build`)
 - `release/` - Built desktop applications (created after `npm run electron:build`)
+=======
+  # Chelsy's Burger Management System
+>>>>>>> 83fc4494e2f90e68f076abf1ae72f711b97c8e14
