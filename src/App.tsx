@@ -1,31 +1,32 @@
 import { useState, useEffect } from 'react';
 import {
-  LayoutDashboard,
   UtensilsCrossed,
-  Users,
   Package,
   Truck,
   MessageSquare,
   ShoppingCart,
   Box,
   FileText,
-  Menu as MenuIcon
+  Menu as MenuIcon,
+  AlertTriangle,
 } from 'lucide-react';
+import { Login } from './pages/Login';
 import { MenuManagement } from './components/MenuManagement';
-import { StaffManagement } from './components/StaffManagement';
 import { InventoryManagement } from './components/InventoryManagement';
 import { DeliveryManagement } from './components/DeliveryManagement';
 import { ComplaintManagement } from './components/ComplaintManagement';
 import { OrderManagement } from './components/OrderManagement';
 import { RawMaterialsManagement } from './components/RawMaterialsManagement';
 import { FinancialReports } from './components/FinancialReports';
+import { POSPage } from './components/POSPage';
 import { ThemeProvider } from 'next-themes';
 import { Button } from './components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card';
 import { Toaster } from './components/ui/sonner';
 import { ThemeToggle } from './components/ThemeToggle';
-import { DataProvider, useData } from './context/DataContext';
-import { StaffStatus } from './types/schema';
+import { Sidebar } from './components/Sidebar';
+import { DataProvider } from './context/DataContext';
+import type { User } from './types';
 
 type NavigationItem = {
   id: string;
@@ -40,12 +41,6 @@ const navigationItems: NavigationItem[] = [
     label: 'Menu & Pricing',
     icon: <UtensilsCrossed className="h-5 w-5" />,
     component: <MenuManagement />
-  },
-  {
-    id: 'staff',
-    label: 'Staff Management',
-    icon: <Users className="h-5 w-5" />,
-    component: <StaffManagement />
   },
   {
     id: 'inventory',
@@ -85,51 +80,32 @@ const navigationItems: NavigationItem[] = [
   }
 ];
 
-function Dashboard({ onNavigate }: { onNavigate: (view: string) => void }) {
-  const { menuItems, staff, orders } = useData();
-  const [metrics, setMetrics] = useState({
-    menuItemsCount: 0,
-    staffCount: 0,
-    todayOrdersCount: 0,
-    todayRevenue: 0,
+const STAFF_HIDDEN_NAV_IDS = ['menu', 'inventory', 'delivery', 'raw-materials', 'reports'];
+
+function Dashboard({ onNavigate, onNavigateToPOS }: { onNavigate: (view: string) => void; onNavigateToPOS: () => void }) {
+  const [stats, setStats] = useState({
+    totalRevenue: 0,
+    todayOrders: 0,
+    activeMenuItems: 0,
+    lowStockCount: 0,
   });
 
   useEffect(() => {
-    try {
-      // Calculate menu items count (only available items)
-      const availableMenuItems = menuItems.filter(item => item.Availability === true);
-      const menuItemsCount = availableMenuItems.length;
-      console.log('📊 Menu Items Count:', menuItemsCount, 'Total:', menuItems.length, 'Available:', availableMenuItems.length);
-
-      // Calculate active staff count
-      const activeStaff = staff.filter(s => s.Status === StaffStatus.Active);
-      const staffCount = activeStaff.length;
-      console.log('👥 Staff Count:', staffCount, 'Total:', staff.length, 'Active:', activeStaff.length);
-
-      // Calculate today's orders
-      const today = new Date().toISOString().split('T')[0];
-      const todayOrders = orders.filter(order => order.OrderDate === today);
-      const todayOrdersCount = todayOrders.length;
-      console.log('🛒 Today\'s Orders Count:', todayOrdersCount, 'Date:', today, 'Orders:', todayOrders);
-
-      // Calculate today's revenue
-      const todayRevenue = todayOrders.reduce((sum, order) => sum + (order.TotalAmount || 0), 0);
-      console.log('💰 Today\'s Revenue:', todayRevenue, 'from', todayOrdersCount, 'orders');
-
-      setMetrics({
-        menuItemsCount,
-        staffCount,
-        todayOrdersCount,
-        todayRevenue,
-      });
-    } catch (error) {
-      console.error('Error calculating dashboard metrics:', error);
-    }
-  }, [menuItems, staff, orders]);
+    let mounted = true;
+    (async () => {
+      try {
+        const data = await window.electronAPI.getDashboardStats();
+        if (mounted) setStats(data);
+      } catch (err) {
+        console.error('Error loading dashboard stats:', err);
+      }
+    })();
+    return () => { mounted = false; };
+  }, []);
 
   const handleCreateOrder = () => {
     console.log('🛒 Quick Action: Create New Order clicked');
-    onNavigate('orders');
+    onNavigateToPOS();
   };
 
   const handleAddMenuItem = () => {
@@ -159,19 +135,21 @@ function Dashboard({ onNavigate }: { onNavigate: (view: string) => void }) {
             <CardDescription>Active menu items</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl">{metrics.menuItemsCount}</div>
+            <div className="text-2xl">{stats.activeMenuItems}</div>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2">
-              <Users className="h-5 w-5" />
-              Staff Members
+              <AlertTriangle className="h-5 w-5" />
+              Low Stock Alerts
             </CardTitle>
-            <CardDescription>Active employees</CardDescription>
+            <CardDescription>Ingredients at or below reorder level</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl">{metrics.staffCount}</div>
+            <div className={`text-2xl ${stats.lowStockCount > 0 ? 'text-red-600 dark:text-red-400 font-semibold' : ''}`}>
+              {stats.lowStockCount}
+            </div>
           </CardContent>
         </Card>
         <Card>
@@ -183,7 +161,7 @@ function Dashboard({ onNavigate }: { onNavigate: (view: string) => void }) {
             <CardDescription>Orders processed</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl">{metrics.todayOrdersCount}</div>
+            <div className="text-2xl">{stats.todayOrders}</div>
           </CardContent>
         </Card>
         <Card>
@@ -196,7 +174,7 @@ function Dashboard({ onNavigate }: { onNavigate: (view: string) => void }) {
           </CardHeader>
           <CardContent>
             <div className="text-2xl text-green-600 dark:text-green-400">
-              ₱{metrics.todayRevenue.toFixed(2)}
+              ₱{stats.totalRevenue.toFixed(2)}
             </div>
           </CardContent>
         </Card>
@@ -241,15 +219,33 @@ function Dashboard({ onNavigate }: { onNavigate: (view: string) => void }) {
 }
 
 export default function App() {
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [currentView, setCurrentView] = useState<'dashboard' | 'pos'>('dashboard');
   const [activeView, setActiveView] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  const visibleNavItems =
+    currentUser?.role === 'staff'
+      ? navigationItems.filter((item) => !STAFF_HIDDEN_NAV_IDS.includes(item.id))
+      : navigationItems;
+
+  if (currentUser === null) {
+    return (
+      <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
+        <Login onLogin={setCurrentUser} />
+      </ThemeProvider>
+    );
+  }
+
   const renderContent = () => {
+    if (currentView === 'pos') {
+      return <POSPage onBack={() => setCurrentView('dashboard')} />;
+    }
     if (activeView === 'dashboard') {
-      return <Dashboard onNavigate={setActiveView} />;
+      return <Dashboard onNavigate={setActiveView} onNavigateToPOS={() => setCurrentView('pos')} />;
     }
     const item = navigationItems.find(i => i.id === activeView);
-    return item?.component || <Dashboard onNavigate={setActiveView} />;
+    return item?.component || <Dashboard onNavigate={setActiveView} onNavigateToPOS={() => setCurrentView('pos')} />;
   };
 
   return (
@@ -259,58 +255,14 @@ export default function App() {
           <Toaster />
 
           {/* Sidebar */}
-          <aside className={`${sidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 fixed md:static inset-y-0 left-0 z-50 w-64 bg-card border-r border-border transition-transform duration-300 ease-in-out`}>
-            <div className="flex items-center justify-between p-6 border-b border-border">
-              <div className="flex items-center gap-2">
-                <LayoutDashboard className="h-6 w-6 text-primary" />
-                <h1 className="text-lg font-semibold">Chelsy's Burger MS</h1>
-              </div>
-              <div className="flex items-center gap-2">
-                <ThemeToggle />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="md:hidden"
-                  onClick={() => setSidebarOpen(false)}
-                >
-                  <MenuIcon className="h-5 w-5" />
-                </Button>
-              </div>
-            </div>
-
-            <nav className="p-4 space-y-1 overflow-y-auto h-[calc(100vh-80px)]">
-              <button
-                onClick={() => {
-                  setActiveView('dashboard');
-                  setSidebarOpen(false);
-                }}
-                className={`w-full flex items-center gap-3 px-4 py-2 rounded-lg transition-colors ${activeView === 'dashboard'
-                    ? 'bg-primary/10 text-primary'
-                    : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground'
-                  }`}
-              >
-                <LayoutDashboard className="h-5 w-5" />
-                <span>Dashboard</span>
-              </button>
-
-              {navigationItems.map(item => (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setActiveView(item.id);
-                    setSidebarOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-4 py-2 rounded-lg transition-colors ${activeView === item.id
-                      ? 'bg-primary/10 text-primary'
-                      : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground'
-                    }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </nav>
-          </aside>
+          <Sidebar
+            onLogout={() => setCurrentUser(null)}
+            visibleNavItems={visibleNavItems}
+            activeView={activeView}
+            setActiveView={setActiveView}
+            sidebarOpen={sidebarOpen}
+            setSidebarOpen={setSidebarOpen}
+          />
 
           {/* Main Content */}
           <main className="flex-1 overflow-y-auto bg-background">

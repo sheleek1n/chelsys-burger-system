@@ -19,6 +19,7 @@ interface DataTableProps<T> {
   onDelete?: (row: T) => void;
   searchable?: boolean;
   searchPlaceholder?: string;
+  getRowClassName?: (row: T) => string;
 }
 
 export function DataTable<T extends Record<string, any>>({
@@ -28,7 +29,8 @@ export function DataTable<T extends Record<string, any>>({
   onEdit,
   onDelete,
   searchable = true,
-  searchPlaceholder = 'Search...'
+  searchPlaceholder = 'Search...',
+  getRowClassName,
 }: DataTableProps<T>) {
   const [searchTerm, setSearchTerm] = useState('');
   const [sortKey, setSortKey] = useState<string | null>(null);
@@ -114,7 +116,10 @@ export function DataTable<T extends Record<string, any>>({
               </TableRow>
             ) : (
               sortedData.map((row, idx) => (
-                <TableRow key={idx}>
+                <TableRow
+                  key={idx}
+                  className={getRowClassName?.(row)}
+                >
                   {columns.map(col => (
                     <TableCell key={col.key}>
                       {col.render ? col.render(row[col.key], row) : row[col.key]}
