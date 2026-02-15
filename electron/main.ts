@@ -1,5 +1,6 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import * as path from 'path';
+import * as fs from 'fs';
 import {
   initDatabase,
   getMenu,
@@ -16,9 +17,23 @@ import {
   addMenuItem,
   deleteMenuItem,
   updateMenuItem,
+  addIngredient,
+  updateIngredient,
+  deleteIngredient,
+  getSuppliers,
+  addSupplier,
+  receiveDelivery,
+  getDeliveries,
+  getDeliveryItems,
+  closeDatabase,
+  getDbPath,
   OrderItemInput,
   MenuItemInput,
   MenuItemUpdate,
+  IngredientInput,
+  IngredientUpdate,
+  ReceiveDeliveryData,
+  ReceiveDeliveryItem,
 } from './database';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling
@@ -88,6 +103,21 @@ app.on('ready', () => {
     return getAllIngredients();
   });
 
+  ipcMain.handle('add-ingredient', (_event, item: IngredientInput) => {
+    return addIngredient(item);
+  });
+
+  ipcMain.handle(
+    'update-ingredient',
+    (_event, id: number, updates: IngredientUpdate) => {
+      return updateIngredient(id, updates);
+    }
+  );
+
+  ipcMain.handle('delete-ingredient', (_event, id: number) => {
+    return deleteIngredient(id);
+  });
+
   ipcMain.handle('get-dashboard-stats', () => {
     return getDashboardStats();
   });
@@ -134,6 +164,64 @@ app.on('ready', () => {
   ipcMain.handle('login-user', (_event, username: string, password: string) =>
     loginUser(username, password)
   );
+
+  // ── Stock Receiving ──────────────────────────────────────
+  ipcMain.handle('get-suppliers', () => getSuppliers());
+
+  ipcMain.handle('add-supplier', (_event, name: string, contactInfo?: string) =>
+    addSupplier(name, contactInfo)
+  );
+
+  ipcMain.handle(
+    'receive-delivery',
+    (_event, data: ReceiveDeliveryData, items: ReceiveDeliveryItem[]) =>
+      receiveDelivery(data, items)
+  );
+
+  ipcMain.handle('get-deliveries', () => getDeliveries());
+
+  ipcMain.handle('get-delivery-items', (_event, deliveryId: number) =>
+    getDeliveryItems(deliveryId)
+  );
+
+  // ── Database Backup & Restore ──────────────────────────────
+  ipcMain.handle('backup-database', async () => {
+    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const result = await dialog.showSaveDialog({
+      title: 'Backup Database',
+      defaultPath: `chelsy_backup_${dateStr}.db`,
+      filters: [{ name: 'SQLite Database', extensions: ['db'] }],
+    });
+    if (result.canceled || !result.filePath) return { success: false };
+    try {
+      fs.copyFileSync(getDbPath(), result.filePath);
+      return { success: true, path: result.filePath };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('restore-database', async () => {
+    const result = await dialog.showOpenDialog({
+      title: 'Restore Database',
+      filters: [{ name: 'SQLite Database', extensions: ['db'] }],
+      properties: ['openFile'],
+    });
+    if (result.canceled || result.filePaths.length === 0)
+      return { success: false };
+    try {
+      const sourcePath = result.filePaths[0];
+      closeDatabase();
+      fs.copyFileSync(sourcePath, getDbPath());
+      app.relaunch();
+      app.quit();
+      return { success: true };
+    } catch (err: any) {
+      // Re-init if restore failed so the app doesn't stay broken
+      initDatabase();
+      return { success: false, error: err.message };
+    }
+  });
 
   createWindow();
 

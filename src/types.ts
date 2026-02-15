@@ -16,6 +16,9 @@ export type Ingredient = {
   stockQuantity: number;
   unit: string;
   reorderLevel: number;
+  supplier?: string | null;
+  lastUpdated?: string | null;
+  category?: string | null;
 };
 
 export type InventoryLog = {
@@ -91,4 +94,30 @@ export type CartItem = {
   name: string;
   unitPrice: number;
   quantity: number;
+};
+
+// ── Stock Receiving ──────────────────────────────────────────────────
+
+export type Supplier = {
+  id: number;
+  name: string;
+  contactInfo?: string | null;
+};
+
+export type DeliveryRow = {
+  id: number;
+  deliveryDate: string;
+  supplierName: string;
+  receivedBy: string;
+  itemCount: number;
+  totalCost: number;
+  status: string;
+};
+
+export type DeliveryItemRow = {
+  id: number;
+  ingredientName: string;
+  quantity: number;
+  unitCost: number;
+  subtotal: number;
 };

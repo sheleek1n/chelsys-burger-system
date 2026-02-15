@@ -8,6 +8,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getMenu: () => ipcRenderer.invoke('get-menu'),
   getMenuItems: () => ipcRenderer.invoke('get-menu-items'),
   getIngredients: () => ipcRenderer.invoke('get-ingredients'),
+  addIngredient: (item: unknown) => ipcRenderer.invoke('add-ingredient', item),
+  updateIngredient: (id: number, updates: unknown) =>
+    ipcRenderer.invoke('update-ingredient', id, updates),
+  deleteIngredient: (id: number) =>
+    ipcRenderer.invoke('delete-ingredient', id),
   getDashboardStats: () => ipcRenderer.invoke('get-dashboard-stats'),
   adjustStock: (payload: { id: number; amount: number; reason: string }) =>
     ipcRenderer.invoke('adjust-stock', payload),
@@ -30,4 +35,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   loginUser: (username: string, password: string) =>
     ipcRenderer.invoke('login-user', username, password),
+
+  // Stock Receiving
+  getSuppliers: () => ipcRenderer.invoke('get-suppliers'),
+  addSupplier: (name: string, contactInfo?: string) =>
+    ipcRenderer.invoke('add-supplier', name, contactInfo),
+  receiveDelivery: (data: unknown, items: unknown) =>
+    ipcRenderer.invoke('receive-delivery', data, items),
+  getDeliveries: () => ipcRenderer.invoke('get-deliveries'),
+  getDeliveryItems: (deliveryId: number) =>
+    ipcRenderer.invoke('get-delivery-items', deliveryId),
+
+  // Database Management
+  backupDatabase: () => ipcRenderer.invoke('backup-database'),
+  restoreDatabase: () => ipcRenderer.invoke('restore-database'),
 });

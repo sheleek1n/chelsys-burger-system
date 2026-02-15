@@ -11,6 +11,18 @@ function getDb(): Database.Database {
   return db;
 }
 
+export function closeDatabase(): void {
+  if (db) {
+    db.close();
+    db = null;
+  }
+}
+
+export function getDbPath(): string {
+  const userDataPath = app.getPath('userData');
+  return path.join(userDataPath, 'chelsys-burger.db');
+}
+
 export function initDatabase(): void {
   const userDataPath = app.getPath('userData');
   const dbPath = path.join(userDataPath, 'chelsys-burger.db');
@@ -28,7 +40,9 @@ export function initDatabase(): void {
       name TEXT NOT NULL UNIQUE,
       stock_quantity REAL NOT NULL DEFAULT 0,
       unit TEXT NOT NULL,
-      reorder_level INTEGER NOT NULL DEFAULT 20
+      reorder_level INTEGER NOT NULL DEFAULT 20,
+      supplier TEXT,
+      last_updated TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE TABLE IF NOT EXISTS inventory_logs (
@@ -80,14 +94,75 @@ export function initDatabase(): void {
       password TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('admin', 'staff'))
     );
+
+    CREATE TABLE IF NOT EXISTS suppliers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      contact_info TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      supplier_id INTEGER NOT NULL,
+      received_by_user_id INTEGER NOT NULL,
+      total_cost REAL NOT NULL DEFAULT 0,
+      delivery_date TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (supplier_id) REFERENCES suppliers(id),
+      FOREIGN KEY (received_by_user_id) REFERENCES users(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS delivery_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      delivery_id INTEGER NOT NULL,
+      ingredient_id INTEGER NOT NULL,
+      quantity REAL NOT NULL,
+      unit_cost REAL NOT NULL,
+      subtotal REAL NOT NULL,
+      FOREIGN KEY (delivery_id) REFERENCES deliveries(id) ON DELETE CASCADE,
+      FOREIGN KEY (ingredient_id) REFERENCES ingredients(id)
+    );
   `);
 
   // Migration: add reorder_level to ingredients if missing (existing DBs)
-  const tableInfo = database
+  const reorderCol = database
     .prepare("SELECT name FROM pragma_table_info('ingredients') WHERE name = 'reorder_level'")
     .get();
-  if (!tableInfo) {
-    database.exec('ALTER TABLE ingredients ADD COLUMN reorder_level INTEGER NOT NULL DEFAULT 20');
+  if (!reorderCol) {
+    database.exec(
+      'ALTER TABLE ingredients ADD COLUMN reorder_level INTEGER NOT NULL DEFAULT 20'
+    );
+  }
+
+  // Migration: add supplier column if missing
+  const supplierCol = database
+    .prepare("SELECT name FROM pragma_table_info('ingredients') WHERE name = 'supplier'")
+    .get();
+  if (!supplierCol) {
+    database.exec('ALTER TABLE ingredients ADD COLUMN supplier TEXT');
+  }
+
+  // Migration: add last_updated column if missing
+  const lastUpdatedCol = database
+    .prepare("SELECT name FROM pragma_table_info('ingredients') WHERE name = 'last_updated'")
+    .get();
+  if (!lastUpdatedCol) {
+    database.exec(
+      "ALTER TABLE ingredients ADD COLUMN last_updated TEXT NOT NULL DEFAULT (datetime('now'))"
+    );
+    // Backfill any NULL values just to be safe
+    database.exec(
+      "UPDATE ingredients SET last_updated = datetime('now') WHERE last_updated IS NULL"
+    );
+  }
+
+  // Migration: add category column if missing
+  const categoryCol = database
+    .prepare("SELECT name FROM pragma_table_info('ingredients') WHERE name = 'category'")
+    .get();
+  if (!categoryCol) {
+    database.exec('ALTER TABLE ingredients ADD COLUMN category TEXT');
+    database.exec("UPDATE ingredients SET category = 'Ingredient' WHERE category IS NULL");
   }
 
   // Seed exactly two users (Shared Role: Admin and Staff)
@@ -166,6 +241,9 @@ export type Ingredient = {
   stockQuantity: number;
   unit: string;
   reorderLevel: number;
+  supplier?: string | null;
+  lastUpdated?: string | null;
+  category?: string | null;
 };
 
 export type InventoryLog = {
@@ -199,9 +277,29 @@ export type MenuItemInput = {
   recipe: { ingredientId: number; quantity: number }[];
 };
 
+export type IngredientInput = {
+  name: string;
+  stockQuantity: number;
+  unit: string;
+  reorderLevel: number;
+  supplier?: string | null;
+  lastUpdated?: string | null;
+  category?: string | null;
+};
+
 export type MenuItemUpdate = {
   name?: string;
   price?: number;
+};
+
+export type IngredientUpdate = {
+  name?: string;
+  stockQuantity?: number;
+  unit?: string;
+  reorderLevel?: number;
+  supplier?: string | null;
+  lastUpdated?: string | null;
+  category?: string | null;
 };
 
 export type OrderItemInput = {
@@ -271,13 +369,18 @@ export function getDashboardStats(): DashboardStats {
 export function getAllIngredients(): Ingredient[] {
   const database = getDb();
   const rows = database
-    .prepare('SELECT id, name, stock_quantity, unit, reorder_level FROM ingredients ORDER BY id')
+    .prepare(
+      'SELECT id, name, stock_quantity, unit, reorder_level, supplier, last_updated, category FROM ingredients ORDER BY id'
+    )
     .all() as Array<{
       id: number;
       name: string;
       stock_quantity: number;
       unit: string;
       reorder_level: number;
+      supplier?: string | null;
+      last_updated?: string | null;
+      category?: string | null;
     }>;
   return rows.map((r) => ({
     id: r.id,
@@ -285,6 +388,9 @@ export function getAllIngredients(): Ingredient[] {
     stockQuantity: r.stock_quantity,
     unit: r.unit,
     reorderLevel: r.reorder_level ?? 20,
+    supplier: r.supplier ?? null,
+    lastUpdated: r.last_updated ?? null,
+    category: r.category ?? 'Ingredient',
   }));
 }
 
@@ -450,6 +556,103 @@ export function addMenuItem(item: MenuItemInput): number {
   return tx();
 }
 
+export function addIngredient(item: IngredientInput): Ingredient {
+  const database = getDb();
+  const stmt = database.prepare(
+    `INSERT INTO ingredients (name, stock_quantity, unit, reorder_level, supplier, last_updated, category)
+     VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?)`
+  );
+
+  const result = stmt.run(
+    item.name,
+    item.stockQuantity,
+    item.unit,
+    item.reorderLevel,
+    item.supplier ?? null,
+    item.lastUpdated ?? null,
+    item.category ?? 'Ingredient'
+  );
+
+  const id = Number(result.lastInsertRowid);
+  const row = database
+    .prepare(
+      'SELECT id, name, stock_quantity, unit, reorder_level, supplier, last_updated, category FROM ingredients WHERE id = ?'
+    )
+    .get(id) as {
+      id: number;
+      name: string;
+      stock_quantity: number;
+      unit: string;
+      reorder_level: number;
+      supplier?: string | null;
+      last_updated?: string | null;
+      category?: string | null;
+    };
+
+  return {
+    id: row.id,
+    name: row.name,
+    stockQuantity: row.stock_quantity,
+    unit: row.unit,
+    reorderLevel: row.reorder_level ?? 20,
+    supplier: row.supplier ?? null,
+    lastUpdated: row.last_updated ?? null,
+    category: row.category ?? 'Ingredient',
+  };
+}
+
+export function updateIngredient(id: number, updates: IngredientUpdate): void {
+  const database = getDb();
+  const fields: string[] = [];
+  const values: (string | number | null)[] = [];
+
+  if (updates.name !== undefined) {
+    fields.push('name = ?');
+    values.push(updates.name);
+  }
+  if (updates.stockQuantity !== undefined) {
+    fields.push('stock_quantity = ?');
+    values.push(updates.stockQuantity);
+  }
+  if (updates.unit !== undefined) {
+    fields.push('unit = ?');
+    values.push(updates.unit);
+  }
+  if (updates.reorderLevel !== undefined) {
+    fields.push('reorder_level = ?');
+    values.push(updates.reorderLevel);
+  }
+  if (updates.supplier !== undefined) {
+    fields.push('supplier = ?');
+    values.push(updates.supplier ?? null);
+  }
+  if (updates.category !== undefined) {
+    fields.push('category = ?');
+    values.push(updates.category ?? 'Ingredient');
+  }
+  if (updates.lastUpdated !== undefined) {
+    fields.push('last_updated = ?');
+    values.push(updates.lastUpdated);
+  } else {
+    // If we are updating anything, keep last_updated fresh
+    if (fields.length > 0) {
+      fields.push("last_updated = datetime('now')");
+    }
+  }
+
+  if (fields.length === 0) return;
+
+  values.push(id);
+  database
+    .prepare(`UPDATE ingredients SET ${fields.join(', ')} WHERE id = ?`)
+    .run(...values);
+}
+
+export function deleteIngredient(id: number): void {
+  const database = getDb();
+  database.prepare('DELETE FROM ingredients WHERE id = ?').run(id);
+}
+
 export function deleteMenuItem(id: number): void {
   const database = getDb();
   const deleteRecipes = database.prepare(
@@ -508,10 +711,10 @@ export function getSalesReport(
          ORDER BY date(created_at, 'localtime') DESC`
       )
       .all() as Array<{
-      date: string;
-      total_revenue: number;
-      total_orders: number;
-    }>;
+        date: string;
+        total_revenue: number;
+        total_orders: number;
+      }>;
     return rows.map((r) => ({
       date: r.date,
       totalRevenue: r.total_revenue ?? 0,
@@ -531,10 +734,10 @@ export function getSalesReport(
          ORDER BY period DESC`
       )
       .all() as Array<{
-      period: string;
-      total_revenue: number;
-      total_orders: number;
-    }>;
+        period: string;
+        total_revenue: number;
+        total_orders: number;
+      }>;
     return rows.map((r) => ({
       date: r.period ? `Week ${r.period}` : r.period,
       totalRevenue: r.total_revenue ?? 0,
@@ -554,10 +757,10 @@ export function getSalesReport(
        ORDER BY period DESC`
     )
     .all() as Array<{
-    period: string;
-    total_revenue: number;
-    total_orders: number;
-  }>;
+      period: string;
+      total_revenue: number;
+      total_orders: number;
+    }>;
   return rows.map((r) => ({
     date: r.period ?? '',
     totalRevenue: r.total_revenue ?? 0,
@@ -710,5 +913,211 @@ export function createOrderTransaction(
   );
 
   return tx(items);
+}
+
+// ── Stock Receiving ──────────────────────────────────────────────────
+
+export type SupplierRow = {
+  id: number;
+  name: string;
+  contactInfo: string | null;
+};
+
+export type DeliveryRow = {
+  id: number;
+  deliveryDate: string;
+  supplierName: string;
+  receivedBy: string;
+  itemCount: number;
+  totalCost: number;
+  status: string;
+};
+
+export type DeliveryItemRow = {
+  id: number;
+  ingredientName: string;
+  quantity: number;
+  unitCost: number;
+  subtotal: number;
+};
+
+export type ReceiveDeliveryData = {
+  supplierId: number;
+  receivedByUserId: number;
+  deliveryDate: string;
+};
+
+export type ReceiveDeliveryItem = {
+  ingredientId: number;
+  quantity: number;
+  unitCost: number;
+};
+
+export function getSuppliers(): SupplierRow[] {
+  const database = getDb();
+  const rows = database
+    .prepare('SELECT id, name, contact_info FROM suppliers ORDER BY name')
+    .all() as Array<{ id: number; name: string; contact_info: string | null }>;
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    contactInfo: r.contact_info,
+  }));
+}
+
+export function addSupplier(
+  name: string,
+  contactInfo?: string | null
+): SupplierRow {
+  const database = getDb();
+  const result = database
+    .prepare('INSERT INTO suppliers (name, contact_info) VALUES (?, ?)')
+    .run(name, contactInfo ?? null);
+  return {
+    id: Number(result.lastInsertRowid),
+    name,
+    contactInfo: contactInfo ?? null,
+  };
+}
+
+export function receiveDelivery(
+  data: ReceiveDeliveryData,
+  items: ReceiveDeliveryItem[]
+): { deliveryId: number } {
+  if (!items || items.length === 0) {
+    throw new Error('Delivery must contain at least one item.');
+  }
+
+  const database = getDb();
+
+  const insertDelivery = database.prepare(
+    `INSERT INTO deliveries (supplier_id, received_by_user_id, total_cost, delivery_date)
+     VALUES (?, ?, ?, ?)`
+  );
+  const insertItem = database.prepare(
+    `INSERT INTO delivery_items (delivery_id, ingredient_id, quantity, unit_cost, subtotal)
+     VALUES (?, ?, ?, ?, ?)`
+  );
+  const updateStock = database.prepare(
+    `UPDATE ingredients SET stock_quantity = stock_quantity + ?, last_updated = datetime('now') WHERE id = ?`
+  );
+  const updateSupplier = database.prepare(
+    `UPDATE ingredients SET supplier = ? WHERE id = ?`
+  );
+  const insertLog = database.prepare(
+    `INSERT INTO inventory_logs (ingredient_id, change_amount, reason, created_at)
+     VALUES (?, ?, 'Delivery', datetime('now'))`
+  );
+  const getSupplierName = database.prepare(
+    'SELECT name FROM suppliers WHERE id = ?'
+  );
+
+  const tx = database.transaction(() => {
+    // Calculate total cost
+    const totalCost = items.reduce(
+      (sum, i) => sum + i.quantity * i.unitCost,
+      0
+    );
+
+    const deliveryResult = insertDelivery.run(
+      data.supplierId,
+      data.receivedByUserId,
+      totalCost,
+      data.deliveryDate
+    );
+    const deliveryId = Number(deliveryResult.lastInsertRowid);
+
+    // Get supplier name for updating ingredient supplier field
+    const supplierRow = getSupplierName.get(data.supplierId) as
+      | { name: string }
+      | undefined;
+    const supplierName = supplierRow?.name ?? null;
+
+    for (const item of items) {
+      const subtotal = item.quantity * item.unitCost;
+      insertItem.run(
+        deliveryId,
+        item.ingredientId,
+        item.quantity,
+        item.unitCost,
+        subtotal
+      );
+      updateStock.run(item.quantity, item.ingredientId);
+      updateSupplier.run(supplierName, item.ingredientId);
+      insertLog.run(item.ingredientId, item.quantity);
+    }
+
+    return { deliveryId };
+  });
+
+  return tx();
+}
+
+export function getDeliveries(): DeliveryRow[] {
+  const database = getDb();
+  const rows = database
+    .prepare(
+      `SELECT
+         d.id,
+         d.delivery_date,
+         s.name AS supplier_name,
+         u.name AS received_by,
+         d.total_cost,
+         (SELECT COUNT(*) FROM delivery_items di WHERE di.delivery_id = d.id) AS item_count
+       FROM deliveries d
+       JOIN suppliers s ON s.id = d.supplier_id
+       JOIN users u ON u.id = d.received_by_user_id
+       ORDER BY d.created_at DESC`
+    )
+    .all() as Array<{
+      id: number;
+      delivery_date: string;
+      supplier_name: string;
+      received_by: string;
+      total_cost: number;
+      item_count: number;
+    }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    deliveryDate: r.delivery_date,
+    supplierName: r.supplier_name,
+    receivedBy: r.received_by,
+    itemCount: r.item_count,
+    totalCost: r.total_cost,
+    status: 'received',
+  }));
+}
+
+export function getDeliveryItems(deliveryId: number): DeliveryItemRow[] {
+  const database = getDb();
+  const rows = database
+    .prepare(
+      `SELECT
+         di.id,
+         i.name AS ingredient_name,
+         di.quantity,
+         di.unit_cost,
+         di.subtotal
+       FROM delivery_items di
+       JOIN ingredients i ON i.id = di.ingredient_id
+       WHERE di.delivery_id = ?
+       ORDER BY di.id`
+    )
+    .all(deliveryId) as Array<{
+      id: number;
+      ingredient_name: string;
+      quantity: number;
+      unit_cost: number;
+      subtotal: number;
+    }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    ingredientName: r.ingredient_name,
+    quantity: r.quantity,
+    unitCost: r.unit_cost,
+    subtotal: r.subtotal,
+  }));
 }
 

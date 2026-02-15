@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Plus } from 'lucide-react';
 import { DataTable } from './DataTable';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from './ui/dialog';
 import { Button } from './ui/button';
@@ -7,30 +8,19 @@ import { Label } from './ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
-import { Badge } from './ui/badge';
-import { Switch } from './ui/switch';
-import { Pricing } from '../types/schema';
 import type { MenuItemWithRecipes, Ingredient } from '../types';
 
 const MENU_CATEGORIES = ['Burger', 'Side', 'Beverage', 'Appetizer', 'Dessert', 'Main Course'];
-
-const mockPricingData: Pricing[] = [
-  { PricingID: 1, MenuID: 1, EffectiveDate: '2025-11-01', Price: 12.99, DiscountPercent: 0, Region: 'Downtown', IsCurrent: true },
-  { PricingID: 2, MenuID: 1, EffectiveDate: '2025-10-01', Price: 11.99, DiscountPercent: 10, Region: 'Suburbs', IsCurrent: true },
-  { PricingID: 3, MenuID: 2, EffectiveDate: '2025-11-01', Price: 8.50, DiscountPercent: 0, Region: 'Downtown', IsCurrent: true },
-];
+const INGREDIENT_CATEGORIES = ['Ingredient', 'Packaging', 'Condiment', 'Other'];
 
 type RecipeLine = { ingredientId: number; quantity: number };
 
 export function MenuManagement() {
   const [menuItems, setMenuItems] = useState<MenuItemWithRecipes[]>([]);
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
-  const [pricingData, setPricingData] = useState<Pricing[]>(mockPricingData);
   const [isMenuDialogOpen, setIsMenuDialogOpen] = useState(false);
-  const [isPricingDialogOpen, setIsPricingDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [editingMenu, setEditingMenu] = useState<MenuItemWithRecipes | null>(null);
-  const [editingPricing, setEditingPricing] = useState<Pricing | null>(null);
 
   // Recipe builder state (for Add dialog)
   const [newName, setNewName] = useState('');
@@ -39,6 +29,13 @@ export function MenuManagement() {
   const [recipeLines, setRecipeLines] = useState<RecipeLine[]>([]);
   const [selectedIngredientId, setSelectedIngredientId] = useState<string>('');
   const [selectedQuantity, setSelectedQuantity] = useState('');
+
+  // Create New Ingredient modal state
+  const [isNewIngredientOpen, setIsNewIngredientOpen] = useState(false);
+  const [newIngName, setNewIngName] = useState('');
+  const [newIngUnit, setNewIngUnit] = useState('');
+  const [newIngCategory, setNewIngCategory] = useState('Ingredient');
+  const [newIngStock, setNewIngStock] = useState('');
 
   const loadMenuItems = () => {
     window.electronAPI.getMenuItems().then(setMenuItems);
@@ -75,29 +72,11 @@ export function MenuManagement() {
     },
   ];
 
+  // Simplified pricing columns — derived from menuItems, no separate dataset
   const pricingColumns = [
-    { key: 'PricingID', label: 'Pricing ID', sortable: true },
-    {
-      key: 'MenuID',
-      label: 'Menu Item',
-      render: (val: number) => {
-        const item = menuItems.find((m) => m.id === val);
-        return item?.name ?? `Menu #${val}`;
-      },
-    },
-    { key: 'EffectiveDate', label: 'Effective Date', sortable: true },
-    { key: 'Price', label: 'Price', sortable: true, render: (val: number) => `₱${val.toFixed(2)}` },
-    { key: 'DiscountPercent', label: 'Discount %', sortable: true, render: (val: number) => `${val}%` },
-    { key: 'Region', label: 'Region', sortable: true },
-    {
-      key: 'IsCurrent',
-      label: 'Current',
-      render: (val: boolean) => (
-        <Badge variant={val ? 'default' : 'outline'}>
-          {val ? 'Current' : 'Historical'}
-        </Badge>
-      ),
-    },
+    { key: 'name', label: 'Item Name', sortable: true },
+    { key: 'category', label: 'Category', sortable: true },
+    { key: 'price', label: 'Price', sortable: true, render: (val: number) => `₱${Number(val).toFixed(2)}` },
   ];
 
   const handleDeleteMenu = (row: MenuItemWithRecipes) => {
@@ -177,31 +156,38 @@ export function MenuManagement() {
     });
   };
 
-  const handlePricingSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    const newPricing: Pricing = {
-      PricingID: editingPricing?.PricingID ?? pricingData.length + 1,
-      MenuID: parseInt(formData.get('MenuID') as string),
-      EffectiveDate: formData.get('EffectiveDate') as string,
-      Price: parseFloat(formData.get('Price') as string),
-      DiscountPercent: parseFloat(formData.get('DiscountPercent') as string),
-      Region: formData.get('Region') as string,
-      IsCurrent: formData.get('IsCurrent') === 'on',
-    };
-
-    if (editingPricing) {
-      setPricingData(
-        pricingData.map((p) => (p.PricingID === editingPricing.PricingID ? newPricing : p))
-      );
-    } else {
-      setPricingData([...pricingData, newPricing]);
-    }
-    setIsPricingDialogOpen(false);
-    setEditingPricing(null);
-  };
-
   const getIngredient = (id: number) => ingredients.find((i) => i.id === id);
+
+  // Create New Ingredient handler
+  const handleCreateIngredient = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const name = newIngName.trim();
+    const unit = newIngUnit.trim();
+    const stock = parseFloat(newIngStock);
+    if (!name || !unit) return;
+
+    try {
+      const created = await window.electronAPI.addIngredient({
+        name,
+        unit,
+        stockQuantity: isNaN(stock) ? 0 : stock,
+        reorderLevel: 20,
+        category: newIngCategory || 'Ingredient',
+      });
+      // Refresh ingredient list
+      await loadIngredients();
+      // Auto-select the newly created ingredient
+      setSelectedIngredientId(String(created.id));
+      // Close the nested dialog
+      setIsNewIngredientOpen(false);
+      setNewIngName('');
+      setNewIngUnit('');
+      setNewIngCategory('Ingredient');
+      setNewIngStock('');
+    } catch (err) {
+      console.error('Failed to create ingredient', err);
+    }
+  };
 
   return (
     <div className="p-6 space-y-6">
@@ -210,7 +196,10 @@ export function MenuManagement() {
         <p className="text-gray-600">Manage menu items, recipes, and pricing</p>
       </div>
 
-      <Tabs defaultValue="menu" className="space-y-4">
+      <Tabs defaultValue="menu" className="space-y-4" onValueChange={(val) => {
+        // Re-fetch data when switching to pricing tab for fresh data
+        if (val === 'pricing') loadMenuItems();
+      }}>
         <TabsList>
           <TabsTrigger value="menu">Menu Items</TabsTrigger>
           <TabsTrigger value="pricing">Pricing</TabsTrigger>
@@ -240,24 +229,13 @@ export function MenuManagement() {
         <TabsContent value="pricing">
           <Card>
             <CardHeader>
-              <CardTitle>Pricing Management</CardTitle>
-              <CardDescription>Configure regional pricing and discounts (mock data)</CardDescription>
+              <CardTitle>Pricing Overview</CardTitle>
+              <CardDescription>Current menu pricing — add or edit items in the Menu tab</CardDescription>
             </CardHeader>
             <CardContent>
               <DataTable
-                data={pricingData}
+                data={menuItems}
                 columns={pricingColumns}
-                onAdd={() => {
-                  setEditingPricing(null);
-                  setIsPricingDialogOpen(true);
-                }}
-                onEdit={(row) => {
-                  setEditingPricing(row);
-                  setIsPricingDialogOpen(true);
-                }}
-                onDelete={(row) =>
-                  setPricingData(pricingData.filter((p) => p.PricingID !== row.PricingID))
-                }
                 searchPlaceholder="Search pricing..."
               />
             </CardContent>
@@ -339,6 +317,21 @@ export function MenuManagement() {
                   <Button type="button" variant="secondary" onClick={addRecipeLine}>
                     Add
                   </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    onClick={() => {
+                      setNewIngName('');
+                      setNewIngUnit('');
+                      setNewIngCategory('Ingredient');
+                      setNewIngStock('');
+                      setIsNewIngredientOpen(true);
+                    }}
+                    title="Create New Ingredient"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
                 </div>
                 {recipeLines.length > 0 && (
                   <ul className="space-y-1.5 mt-2">
@@ -379,6 +372,70 @@ export function MenuManagement() {
         </DialogContent>
       </Dialog>
 
+      {/* Create New Ingredient Modal */}
+      <Dialog open={isNewIngredientOpen} onOpenChange={setIsNewIngredientOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Create New Ingredient</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreateIngredient}>
+            <div className="grid gap-4 py-4">
+              <div className="grid gap-2">
+                <Label htmlFor="ing-name">Name *</Label>
+                <Input
+                  id="ing-name"
+                  value={newIngName}
+                  onChange={(e) => setNewIngName(e.target.value)}
+                  placeholder="e.g. Lettuce"
+                  required
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="ing-unit">Unit *</Label>
+                <Input
+                  id="ing-unit"
+                  value={newIngUnit}
+                  onChange={(e) => setNewIngUnit(e.target.value)}
+                  placeholder="g, pcs, ml, etc."
+                  required
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label>Category</Label>
+                <Select value={newIngCategory} onValueChange={setNewIngCategory}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {INGREDIENT_CATEGORIES.map((cat) => (
+                      <SelectItem key={cat} value={cat}>
+                        {cat}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="ing-stock">Initial Stock</Label>
+                <Input
+                  id="ing-stock"
+                  type="number"
+                  value={newIngStock}
+                  onChange={(e) => setNewIngStock(e.target.value)}
+                  placeholder="0"
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setIsNewIngredientOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit">Save & Select</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       {/* Edit Menu Item (name/price only) Dialog */}
       <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
         <DialogContent>
@@ -411,79 +468,6 @@ export function MenuManagement() {
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setIsEditDialogOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit">Save</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Pricing Dialog (unchanged) */}
-      <Dialog open={isPricingDialogOpen} onOpenChange={setIsPricingDialogOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{editingPricing ? 'Edit Pricing' : 'Add New Pricing'}</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handlePricingSubmit}>
-            <div className="grid gap-4 py-4">
-              <div className="grid gap-2">
-                <Label htmlFor="MenuID">Menu Item * (FK)</Label>
-                <Select name="MenuID" defaultValue={editingPricing?.MenuID.toString()} required>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select menu item" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {menuItems.map((item) => (
-                      <SelectItem key={item.id} value={item.id.toString()}>
-                        {item.name} (ID: {item.id})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="EffectiveDate">Effective Date *</Label>
-                <Input
-                  id="EffectiveDate"
-                  name="EffectiveDate"
-                  type="date"
-                  defaultValue={editingPricing?.EffectiveDate}
-                  required
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="Price">Price *</Label>
-                <Input
-                  id="Price"
-                  name="Price"
-                  type="number"
-                  step="0.01"
-                  defaultValue={editingPricing?.Price}
-                  required
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="DiscountPercent">Discount %</Label>
-                <Input
-                  id="DiscountPercent"
-                  name="DiscountPercent"
-                  type="number"
-                  step="0.01"
-                  defaultValue={editingPricing?.DiscountPercent ?? 0}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="Region">Region *</Label>
-                <Input id="Region" name="Region" defaultValue={editingPricing?.Region} required />
-              </div>
-              <div className="flex items-center gap-2">
-                <Switch id="IsCurrent" name="IsCurrent" defaultChecked={editingPricing?.IsCurrent ?? true} />
-                <Label htmlFor="IsCurrent">Is Current</Label>
-              </div>
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setIsPricingDialogOpen(false)}>
                 Cancel
               </Button>
               <Button type="submit">Save</Button>

@@ -1,496 +1,582 @@
-import { useState } from 'react';
-import { DataTable } from './DataTable';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from './ui/dialog';
+import { useState, useEffect, useCallback } from 'react';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from './ui/dialog';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
-import { Textarea } from './ui/textarea';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from './ui/select';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from './ui/card';
 import { Badge } from './ui/badge';
-import { 
-  Delivery, 
-  DeliveryItem, 
-  PurchaseOrder, 
-  PurchaseOrderItem,
-  DeliveryStatus,
-  DeliveryCondition,
-  PurchaseOrderStatus
-} from '../types/schema';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from './ui/table';
+import {
+  Plus,
+  Trash2,
+  ChevronDown,
+  ChevronRight,
+  Package,
+  Truck,
+} from 'lucide-react';
+import { toast } from 'sonner';
 
-const mockDeliveryData: Delivery[] = [
-  { DeliveryID: 1, SupplierID: 1, DeliveryDate: '2025-11-08', ReceivedByStaffID: 1, Status: DeliveryStatus.Delivered, Condition: DeliveryCondition.Good, Remarks: 'All items in good condition' },
-  { DeliveryID: 2, SupplierID: 2, DeliveryDate: '2025-11-09', ReceivedByStaffID: 1, Status: DeliveryStatus.InTransit, Condition: DeliveryCondition.Good, Remarks: 'Expected by noon' },
-];
+import type {
+  User,
+  Supplier,
+  Ingredient,
+  DeliveryRow,
+  DeliveryItemRow,
+} from '../types';
 
-const mockDeliveryItemData: DeliveryItem[] = [
-  { DeliveryItemID: 1, DeliveryID: 1, InventoryID: 1, QuantityDelivered: 50, UnitPrice: 2.50 },
-  { DeliveryItemID: 2, DeliveryID: 1, InventoryID: 2, QuantityDelivered: 30, UnitPrice: 1.80 },
-];
+/* ── Types ─────────────────────────────────────────────────────────── */
 
-const mockPurchaseOrderData: PurchaseOrder[] = [
-  { PurchaseOrderID: 1, SupplierID: 1, OrderDate: '2025-11-01', ExpectedDeliveryDate: '2025-11-08', Status: PurchaseOrderStatus.Received, TotalAmount: 250.00, CreatedByStaffID: 1 },
-  { PurchaseOrderID: 2, SupplierID: 2, OrderDate: '2025-11-05', ExpectedDeliveryDate: '2025-11-12', Status: PurchaseOrderStatus.Approved, TotalAmount: 450.00, CreatedByStaffID: 1 },
-];
+interface DeliveryManagementProps {
+  currentUser: User;
+}
 
-const mockPOItemData: PurchaseOrderItem[] = [
-  { POItemID: 1, PurchaseOrderID: 1, InventoryID: 1, Quantity: 50, UnitPrice: 2.50 },
-  { POItemID: 2, PurchaseOrderID: 1, InventoryID: 2, Quantity: 30, UnitPrice: 1.80 },
-];
+interface NewItemRow {
+  ingredientId: string; // '' = not selected
+  quantity: string;
+  unitCost: string;
+}
 
-export function DeliveryManagement() {
-  const [deliveries, setDeliveries] = useState<Delivery[]>(mockDeliveryData);
-  const [deliveryItems, setDeliveryItems] = useState<DeliveryItem[]>(mockDeliveryItemData);
-  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(mockPurchaseOrderData);
-  const [poItems, setPOItems] = useState<PurchaseOrderItem[]>(mockPOItemData);
-  
-  const [isDeliveryDialogOpen, setIsDeliveryDialogOpen] = useState(false);
-  const [isDeliveryItemDialogOpen, setIsDeliveryItemDialogOpen] = useState(false);
-  const [isPODialogOpen, setIsPODialogOpen] = useState(false);
-  const [isPOItemDialogOpen, setIsPOItemDialogOpen] = useState(false);
-  
-  const [editingDelivery, setEditingDelivery] = useState<Delivery | null>(null);
-  const [editingDeliveryItem, setEditingDeliveryItem] = useState<DeliveryItem | null>(null);
-  const [editingPO, setEditingPO] = useState<PurchaseOrder | null>(null);
-  const [editingPOItem, setEditingPOItem] = useState<PurchaseOrderItem | null>(null);
+const EMPTY_ITEM: NewItemRow = { ingredientId: '', quantity: '', unitCost: '' };
 
-  const deliveryColumns = [
-    { key: 'DeliveryID', label: 'Delivery ID (PK)', sortable: true },
-    { key: 'SupplierID', label: 'Supplier ID (FK)', sortable: true },
-    { key: 'DeliveryDate', label: 'Delivery Date', sortable: true },
-    { key: 'ReceivedByStaffID', label: 'Received By (FK)', sortable: true },
-    { 
-      key: 'Status', 
-      label: 'Status (enum)', 
-      render: (val: DeliveryStatus) => {
-        const variant = val === DeliveryStatus.Delivered ? 'default' : 
-                       val === DeliveryStatus.InTransit ? 'secondary' : 'outline';
-        return <Badge variant={variant}>{val}</Badge>;
-      }
-    },
-    { 
-      key: 'Condition', 
-      label: 'Condition (enum)', 
-      render: (val: DeliveryCondition) => {
-        const variant = val === DeliveryCondition.Good ? 'default' : 'destructive';
-        return <Badge variant={variant}>{val}</Badge>;
-      }
-    },
-  ];
+/* ── Component ─────────────────────────────────────────────────────── */
 
-  const deliveryItemColumns = [
-    { key: 'DeliveryItemID', label: 'Item ID (PK)', sortable: true },
-    { key: 'DeliveryID', label: 'Delivery ID (FK)', sortable: true },
-    { key: 'InventoryID', label: 'Inventory ID (FK)', sortable: true },
-    { key: 'QuantityDelivered', label: 'Quantity (int)', sortable: true },
-    { key: 'UnitPrice', label: 'Unit Price (decimal)', render: (val: number) => `₱${val.toFixed(2)}` },
-    { 
-      key: 'Total', 
-      label: 'Total', 
-      render: (_: any, row: DeliveryItem) => `₱${(row.QuantityDelivered * row.UnitPrice).toFixed(2)}`
-    },
-  ];
+export function DeliveryManagement({ currentUser }: DeliveryManagementProps) {
+  /* state: data */
+  const [deliveries, setDeliveries] = useState<DeliveryRow[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [ingredients, setIngredients] = useState<Ingredient[]>([]);
 
-  const purchaseOrderColumns = [
-    { key: 'PurchaseOrderID', label: 'PO ID (PK)', sortable: true },
-    { key: 'SupplierID', label: 'Supplier ID (FK)', sortable: true },
-    { key: 'OrderDate', label: 'Order Date', sortable: true },
-    { key: 'ExpectedDeliveryDate', label: 'Expected Delivery', sortable: true },
-    { 
-      key: 'Status', 
-      label: 'Status (enum)', 
-      render: (val: PurchaseOrderStatus) => {
-        const variant = val === PurchaseOrderStatus.Received ? 'default' : 
-                       val === PurchaseOrderStatus.Approved ? 'secondary' : 'outline';
-        return <Badge variant={variant}>{val}</Badge>;
-      }
-    },
-    { key: 'TotalAmount', label: 'Total (decimal)', render: (val: number) => `₱${val.toFixed(2)}`, sortable: true },
-    { key: 'CreatedByStaffID', label: 'Created By (FK)', sortable: true },
-  ];
+  /* state: expanded rows */
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [expandedItems, setExpandedItems] = useState<DeliveryItemRow[]>([]);
 
-  const poItemColumns = [
-    { key: 'POItemID', label: 'Item ID (PK)', sortable: true },
-    { key: 'PurchaseOrderID', label: 'PO ID (FK)', sortable: true },
-    { key: 'InventoryID', label: 'Inventory ID (FK)', sortable: true },
-    { key: 'Quantity', label: 'Quantity (int)', sortable: true },
-    { key: 'UnitPrice', label: 'Unit Price (decimal)', render: (val: number) => `₱${val.toFixed(2)}` },
-    { 
-      key: 'Subtotal', 
-      label: 'Subtotal', 
-      render: (_: any, row: PurchaseOrderItem) => `₱${(row.Quantity * row.UnitPrice).toFixed(2)}`
-    },
-  ];
+  /* state: receive delivery dialog */
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [supplierId, setSupplierId] = useState('');
+  const [deliveryDate, setDeliveryDate] = useState(
+    new Date().toISOString().slice(0, 10)
+  );
+  const [items, setItems] = useState<NewItemRow[]>([{ ...EMPTY_ITEM }]);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleDeliverySubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    const newDelivery: Delivery = {
-      DeliveryID: editingDelivery?.DeliveryID || deliveries.length + 1,
-      SupplierID: parseInt(formData.get('SupplierID') as string),
-      DeliveryDate: formData.get('DeliveryDate') as string,
-      ReceivedByStaffID: parseInt(formData.get('ReceivedByStaffID') as string),
-      Status: formData.get('Status') as DeliveryStatus,
-      Condition: formData.get('Condition') as DeliveryCondition,
-      Remarks: formData.get('Remarks') as string,
-    };
+  /* state: add supplier mini-dialog */
+  const [supplierDialogOpen, setSupplierDialogOpen] = useState(false);
+  const [newSupplierName, setNewSupplierName] = useState('');
+  const [newSupplierContact, setNewSupplierContact] = useState('');
 
-    if (editingDelivery) {
-      setDeliveries(deliveries.map(d => d.DeliveryID === editingDelivery.DeliveryID ? newDelivery : d));
-    } else {
-      setDeliveries([...deliveries, newDelivery]);
+  /* ── data loading ───────────────────────────────────────────────── */
+
+  const loadDeliveries = useCallback(async () => {
+    try {
+      const data = await window.electronAPI.getDeliveries();
+      setDeliveries(data);
+    } catch (err) {
+      console.error('Failed to load deliveries:', err);
     }
-    setIsDeliveryDialogOpen(false);
-    setEditingDelivery(null);
+  }, []);
+
+  const loadSuppliers = useCallback(async () => {
+    try {
+      const data = await window.electronAPI.getSuppliers();
+      setSuppliers(data);
+    } catch (err) {
+      console.error('Failed to load suppliers:', err);
+    }
+  }, []);
+
+  const loadIngredients = useCallback(async () => {
+    try {
+      const data = await window.electronAPI.getIngredients();
+      setIngredients(data);
+    } catch (err) {
+      console.error('Failed to load ingredients:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDeliveries();
+    loadSuppliers();
+    loadIngredients();
+  }, [loadDeliveries, loadSuppliers, loadIngredients]);
+
+  /* ── expand / collapse row ──────────────────────────────────────── */
+
+  const toggleExpand = async (id: number) => {
+    if (expandedId === id) {
+      setExpandedId(null);
+      setExpandedItems([]);
+      return;
+    }
+    try {
+      const detailItems = await window.electronAPI.getDeliveryItems(id);
+      setExpandedItems(detailItems);
+      setExpandedId(id);
+    } catch (err) {
+      console.error('Failed to load delivery items:', err);
+    }
   };
 
-  const handleDeliveryItemSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    const newItem: DeliveryItem = {
-      DeliveryItemID: editingDeliveryItem?.DeliveryItemID || deliveryItems.length + 1,
-      DeliveryID: parseInt(formData.get('DeliveryID') as string),
-      InventoryID: parseInt(formData.get('InventoryID') as string),
-      QuantityDelivered: parseInt(formData.get('QuantityDelivered') as string),
-      UnitPrice: parseFloat(formData.get('UnitPrice') as string),
-    };
+  /* ── item row helpers ───────────────────────────────────────────── */
 
-    if (editingDeliveryItem) {
-      setDeliveryItems(deliveryItems.map(i => i.DeliveryItemID === editingDeliveryItem.DeliveryItemID ? newItem : i));
-    } else {
-      setDeliveryItems([...deliveryItems, newItem]);
-    }
-    setIsDeliveryItemDialogOpen(false);
-    setEditingDeliveryItem(null);
+  const updateItem = (index: number, field: keyof NewItemRow, value: string) => {
+    setItems((prev) => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], [field]: value };
+      return updated;
+    });
   };
 
-  const handlePOSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    const newPO: PurchaseOrder = {
-      PurchaseOrderID: editingPO?.PurchaseOrderID || purchaseOrders.length + 1,
-      SupplierID: parseInt(formData.get('SupplierID') as string),
-      OrderDate: formData.get('OrderDate') as string,
-      ExpectedDeliveryDate: formData.get('ExpectedDeliveryDate') as string,
-      Status: formData.get('Status') as PurchaseOrderStatus,
-      TotalAmount: parseFloat(formData.get('TotalAmount') as string),
-      CreatedByStaffID: parseInt(formData.get('CreatedByStaffID') as string),
-    };
+  const addItemRow = () => setItems((prev) => [...prev, { ...EMPTY_ITEM }]);
 
-    if (editingPO) {
-      setPurchaseOrders(purchaseOrders.map(p => p.PurchaseOrderID === editingPO.PurchaseOrderID ? newPO : p));
-    } else {
-      setPurchaseOrders([...purchaseOrders, newPO]);
-    }
-    setIsPODialogOpen(false);
-    setEditingPO(null);
+  const removeItemRow = (index: number) =>
+    setItems((prev) => prev.filter((_, i) => i !== index));
+
+  const rowSubtotal = (row: NewItemRow) => {
+    const qty = parseFloat(row.quantity) || 0;
+    const cost = parseFloat(row.unitCost) || 0;
+    return qty * cost;
   };
 
-  const handlePOItemSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    const newItem: PurchaseOrderItem = {
-      POItemID: editingPOItem?.POItemID || poItems.length + 1,
-      PurchaseOrderID: parseInt(formData.get('PurchaseOrderID') as string),
-      InventoryID: parseInt(formData.get('InventoryID') as string),
-      Quantity: parseInt(formData.get('Quantity') as string),
-      UnitPrice: parseFloat(formData.get('UnitPrice') as string),
-    };
+  const grandTotal = items.reduce((sum, row) => sum + rowSubtotal(row), 0);
 
-    if (editingPOItem) {
-      setPOItems(poItems.map(i => i.POItemID === editingPOItem.POItemID ? newItem : i));
-    } else {
-      setPOItems([...poItems, newItem]);
+  /* ── submit delivery ────────────────────────────────────────────── */
+
+  const handleSubmit = async () => {
+    if (!supplierId) {
+      toast.error('Please select a supplier.');
+      return;
     }
-    setIsPOItemDialogOpen(false);
-    setEditingPOItem(null);
+
+    const validItems = items.filter(
+      (i) => i.ingredientId && parseFloat(i.quantity) > 0 && parseFloat(i.unitCost) > 0
+    );
+    if (validItems.length === 0) {
+      toast.error('Please add at least one item with quantity and cost.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await window.electronAPI.receiveDelivery(
+        {
+          supplierId: parseInt(supplierId),
+          receivedByUserId: currentUser.id,
+          deliveryDate,
+        },
+        validItems.map((i) => ({
+          ingredientId: parseInt(i.ingredientId),
+          quantity: parseFloat(i.quantity),
+          unitCost: parseFloat(i.unitCost),
+        }))
+      );
+
+      toast.success('Delivery received! Inventory updated.');
+      setDialogOpen(false);
+      resetForm();
+      loadDeliveries();
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to receive delivery.');
+      console.error(err);
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const resetForm = () => {
+    setSupplierId('');
+    setDeliveryDate(new Date().toISOString().slice(0, 10));
+    setItems([{ ...EMPTY_ITEM }]);
+  };
+
+  /* ── add supplier ───────────────────────────────────────────────── */
+
+  const handleAddSupplier = async () => {
+    if (!newSupplierName.trim()) {
+      toast.error('Supplier name is required.');
+      return;
+    }
+    try {
+      const added = await window.electronAPI.addSupplier(
+        newSupplierName.trim(),
+        newSupplierContact.trim() || undefined
+      );
+      setSuppliers((prev) => [...prev, added]);
+      setSupplierId(String(added.id));
+      setSupplierDialogOpen(false);
+      setNewSupplierName('');
+      setNewSupplierContact('');
+      toast.success(`Supplier "${added.name}" added.`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to add supplier.');
+    }
+  };
+
+  /* ── render ─────────────────────────────────────────────────────── */
 
   return (
     <div className="p-6 space-y-6">
-      <div>
-        <h1>Delivery & Purchase Orders</h1>
-        <p className="text-gray-600">Manage deliveries and purchase orders with detailed item tracking</p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-foreground flex items-center gap-2">
+            <Truck className="h-6 w-6" /> Stock Receiving
+          </h1>
+          <p className="text-muted-foreground">
+            Record deliveries and automatically update inventory
+          </p>
+        </div>
+        <Button onClick={() => setDialogOpen(true)}>
+          <Plus className="h-4 w-4 mr-2" />
+          Receive Delivery
+        </Button>
       </div>
 
-      <Tabs defaultValue="deliveries" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="deliveries">Deliveries</TabsTrigger>
-          <TabsTrigger value="delivery-items">Delivery Items</TabsTrigger>
-          <TabsTrigger value="purchase-orders">Purchase Orders</TabsTrigger>
-          <TabsTrigger value="po-items">PO Items</TabsTrigger>
-        </TabsList>
+      {/* ── Deliveries Table ───────────────────────────────────────── */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Package className="h-5 w-5" /> Delivery History
+          </CardTitle>
+          <CardDescription>
+            Click a row to see the items in that delivery
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="border rounded-lg">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-10" />
+                  <TableHead>Date</TableHead>
+                  <TableHead>Supplier</TableHead>
+                  <TableHead>Received By</TableHead>
+                  <TableHead className="text-center">Items</TableHead>
+                  <TableHead className="text-right">Total Cost</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {deliveries.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={7}
+                      className="text-center py-8 text-muted-foreground"
+                    >
+                      No deliveries yet. Click "Receive Delivery" to record one.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  deliveries.map((d) => (
+                    <>
+                      <TableRow
+                        key={d.id}
+                        className="cursor-pointer hover:bg-muted/50"
+                        onClick={() => toggleExpand(d.id)}
+                      >
+                        <TableCell>
+                          {expandedId === d.id ? (
+                            <ChevronDown className="h-4 w-4" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4" />
+                          )}
+                        </TableCell>
+                        <TableCell>{d.deliveryDate}</TableCell>
+                        <TableCell>{d.supplierName}</TableCell>
+                        <TableCell>{d.receivedBy}</TableCell>
+                        <TableCell className="text-center">
+                          <Badge variant="secondary">
+                            {d.itemCount} item{d.itemCount !== 1 ? 's' : ''}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-right font-medium">
+                          ₱{d.totalCost.toFixed(2)}
+                        </TableCell>
+                        <TableCell>
+                          <Badge>Received</Badge>
+                        </TableCell>
+                      </TableRow>
 
-        <TabsContent value="deliveries">
-          <Card>
-            <CardHeader>
-              <CardTitle>Deliveries</CardTitle>
-              <CardDescription>Track supplier deliveries and their status</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <DataTable
-                data={deliveries}
-                columns={deliveryColumns}
-                onAdd={() => {
-                  setEditingDelivery(null);
-                  setIsDeliveryDialogOpen(true);
-                }}
-                onEdit={(row) => {
-                  setEditingDelivery(row);
-                  setIsDeliveryDialogOpen(true);
-                }}
-                onDelete={(row) => setDeliveries(deliveries.filter(d => d.DeliveryID !== row.DeliveryID))}
-              />
-            </CardContent>
-          </Card>
-        </TabsContent>
+                      {/* Expanded detail row */}
+                      {expandedId === d.id && (
+                        <TableRow key={`${d.id}-detail`}>
+                          <TableCell colSpan={7} className="bg-muted/30 p-4">
+                            <div className="text-sm font-semibold mb-2">
+                              Delivery Items
+                            </div>
+                            <Table>
+                              <TableHeader>
+                                <TableRow>
+                                  <TableHead>Ingredient</TableHead>
+                                  <TableHead className="text-right">
+                                    Qty
+                                  </TableHead>
+                                  <TableHead className="text-right">
+                                    Unit Cost
+                                  </TableHead>
+                                  <TableHead className="text-right">
+                                    Subtotal
+                                  </TableHead>
+                                </TableRow>
+                              </TableHeader>
+                              <TableBody>
+                                {expandedItems.map((item) => (
+                                  <TableRow key={item.id}>
+                                    <TableCell>
+                                      {item.ingredientName}
+                                    </TableCell>
+                                    <TableCell className="text-right">
+                                      {item.quantity}
+                                    </TableCell>
+                                    <TableCell className="text-right">
+                                      ₱{item.unitCost.toFixed(2)}
+                                    </TableCell>
+                                    <TableCell className="text-right font-medium">
+                                      ₱{item.subtotal.toFixed(2)}
+                                    </TableCell>
+                                  </TableRow>
+                                ))}
+                              </TableBody>
+                            </Table>
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
 
-        <TabsContent value="delivery-items">
-          <Card>
-            <CardHeader>
-              <CardTitle>Delivery Items</CardTitle>
-              <CardDescription>Individual items within each delivery</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <DataTable
-                data={deliveryItems}
-                columns={deliveryItemColumns}
-                onAdd={() => {
-                  setEditingDeliveryItem(null);
-                  setIsDeliveryItemDialogOpen(true);
-                }}
-                onEdit={(row) => {
-                  setEditingDeliveryItem(row);
-                  setIsDeliveryItemDialogOpen(true);
-                }}
-                onDelete={(row) => setDeliveryItems(deliveryItems.filter(i => i.DeliveryItemID !== row.DeliveryItemID))}
-              />
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="purchase-orders">
-          <Card>
-            <CardHeader>
-              <CardTitle>Purchase Orders</CardTitle>
-              <CardDescription>Manage purchase orders to suppliers</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <DataTable
-                data={purchaseOrders}
-                columns={purchaseOrderColumns}
-                onAdd={() => {
-                  setEditingPO(null);
-                  setIsPODialogOpen(true);
-                }}
-                onEdit={(row) => {
-                  setEditingPO(row);
-                  setIsPODialogOpen(true);
-                }}
-                onDelete={(row) => setPurchaseOrders(purchaseOrders.filter(p => p.PurchaseOrderID !== row.PurchaseOrderID))}
-              />
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="po-items">
-          <Card>
-            <CardHeader>
-              <CardTitle>Purchase Order Items</CardTitle>
-              <CardDescription>Line items for each purchase order</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <DataTable
-                data={poItems}
-                columns={poItemColumns}
-                onAdd={() => {
-                  setEditingPOItem(null);
-                  setIsPOItemDialogOpen(true);
-                }}
-                onEdit={(row) => {
-                  setEditingPOItem(row);
-                  setIsPOItemDialogOpen(true);
-                }}
-                onDelete={(row) => setPOItems(poItems.filter(i => i.POItemID !== row.POItemID))}
-              />
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
-
-      {/* Delivery Dialog */}
-      <Dialog open={isDeliveryDialogOpen} onOpenChange={setIsDeliveryDialogOpen}>
-        <DialogContent className="max-w-2xl">
+      {/* ── Receive Delivery Dialog ────────────────────────────────── */}
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) resetForm();
+        }}
+      >
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editingDelivery ? 'Edit Delivery' : 'Add New Delivery'}</DialogTitle>
+            <DialogTitle>Receive Delivery</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleDeliverySubmit}>
-            <div className="grid gap-4 py-4">
-              <div className="grid gap-2">
-                <Label htmlFor="SupplierID">Supplier ID * (FK - int)</Label>
-                <Input id="SupplierID" name="SupplierID" type="number" defaultValue={editingDelivery?.SupplierID} required />
+
+          <div className="space-y-6 py-4">
+            {/* Supplier + Date row */}
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Supplier *</Label>
+                <div className="flex gap-2">
+                  <Select value={supplierId} onValueChange={setSupplierId}>
+                    <SelectTrigger className="flex-1">
+                      <SelectValue placeholder="Select supplier" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {suppliers.map((s) => (
+                        <SelectItem key={s.id} value={String(s.id)}>
+                          {s.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setSupplierDialogOpen(true)}
+                    type="button"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor="DeliveryDate">Delivery Date * (date)</Label>
-                <Input id="DeliveryDate" name="DeliveryDate" type="date" defaultValue={editingDelivery?.DeliveryDate} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="ReceivedByStaffID">Received By Staff ID * (FK - int)</Label>
-                <Input id="ReceivedByStaffID" name="ReceivedByStaffID" type="number" defaultValue={editingDelivery?.ReceivedByStaffID} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="Status">Status * (enum)</Label>
-                <Select name="Status" defaultValue={editingDelivery?.Status} required>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.values(DeliveryStatus).map(status => (
-                      <SelectItem key={status} value={status}>{status}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="Condition">Condition * (enum)</Label>
-                <Select name="Condition" defaultValue={editingDelivery?.Condition} required>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select condition" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.values(DeliveryCondition).map(condition => (
-                      <SelectItem key={condition} value={condition}>{condition}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="Remarks">Remarks (text)</Label>
-                <Textarea id="Remarks" name="Remarks" defaultValue={editingDelivery?.Remarks} rows={3} />
+              <div className="space-y-2">
+                <Label>Date *</Label>
+                <Input
+                  type="date"
+                  value={deliveryDate}
+                  onChange={(e) => setDeliveryDate(e.target.value)}
+                />
               </div>
             </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setIsDeliveryDialogOpen(false)}>Cancel</Button>
-              <Button type="submit">Save</Button>
-            </DialogFooter>
-          </form>
+
+            {/* Items list */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <Label className="text-base">Items</Label>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={addItemRow}
+                  type="button"
+                >
+                  <Plus className="h-4 w-4 mr-1" /> Add Row
+                </Button>
+              </div>
+
+              <div className="border rounded-lg">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Ingredient</TableHead>
+                      <TableHead className="w-28">Quantity</TableHead>
+                      <TableHead className="w-28">Unit Cost</TableHead>
+                      <TableHead className="w-28 text-right">
+                        Subtotal
+                      </TableHead>
+                      <TableHead className="w-12" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {items.map((row, idx) => (
+                      <TableRow key={idx}>
+                        <TableCell>
+                          <Select
+                            value={row.ingredientId}
+                            onValueChange={(v) =>
+                              updateItem(idx, 'ingredientId', v)
+                            }
+                          >
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select ingredient" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {ingredients.map((ing) => (
+                                <SelectItem
+                                  key={ing.id}
+                                  value={String(ing.id)}
+                                >
+                                  {ing.name} ({ing.unit})
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </TableCell>
+                        <TableCell>
+                          <Input
+                            type="number"
+                            min={0}
+                            step="any"
+                            placeholder="0"
+                            value={row.quantity}
+                            onChange={(e) =>
+                              updateItem(idx, 'quantity', e.target.value)
+                            }
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <Input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            placeholder="0.00"
+                            value={row.unitCost}
+                            onChange={(e) =>
+                              updateItem(idx, 'unitCost', e.target.value)
+                            }
+                          />
+                        </TableCell>
+                        <TableCell className="text-right font-medium">
+                          ₱{rowSubtotal(row).toFixed(2)}
+                        </TableCell>
+                        <TableCell>
+                          {items.length > 1 && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => removeItemRow(idx)}
+                              type="button"
+                            >
+                              <Trash2 className="h-4 w-4 text-destructive" />
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+
+              {/* Grand total */}
+              <div className="flex justify-end text-lg font-semibold pr-2">
+                Grand Total: ₱{grandTotal.toFixed(2)}
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setDialogOpen(false)}
+              disabled={submitting}
+            >
+              Cancel
+            </Button>
+            <Button onClick={handleSubmit} disabled={submitting}>
+              {submitting ? 'Saving…' : 'Confirm Delivery'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Delivery Item Dialog */}
-      <Dialog open={isDeliveryItemDialogOpen} onOpenChange={setIsDeliveryItemDialogOpen}>
-        <DialogContent className="max-w-2xl">
+      {/* ── Add Supplier Mini-Dialog ───────────────────────────────── */}
+      <Dialog open={supplierDialogOpen} onOpenChange={setSupplierDialogOpen}>
+        <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>{editingDeliveryItem ? 'Edit Delivery Item' : 'Add New Delivery Item'}</DialogTitle>
+            <DialogTitle>Add New Supplier</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleDeliveryItemSubmit}>
-            <div className="grid gap-4 py-4">
-              <div className="grid gap-2">
-                <Label htmlFor="DeliveryID">Delivery ID * (FK - int)</Label>
-                <Input id="DeliveryID" name="DeliveryID" type="number" defaultValue={editingDeliveryItem?.DeliveryID} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="InventoryID">Inventory ID * (FK - int)</Label>
-                <Input id="InventoryID" name="InventoryID" type="number" defaultValue={editingDeliveryItem?.InventoryID} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="QuantityDelivered">Quantity Delivered * (int)</Label>
-                <Input id="QuantityDelivered" name="QuantityDelivered" type="number" defaultValue={editingDeliveryItem?.QuantityDelivered} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="UnitPrice">Unit Price * (decimal)</Label>
-                <Input id="UnitPrice" name="UnitPrice" type="number" step="0.01" defaultValue={editingDeliveryItem?.UnitPrice} required />
-              </div>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label>Name *</Label>
+              <Input
+                value={newSupplierName}
+                onChange={(e) => setNewSupplierName(e.target.value)}
+                placeholder="e.g. Fresh Foods Inc."
+              />
             </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setIsDeliveryItemDialogOpen(false)}>Cancel</Button>
-              <Button type="submit">Save</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Purchase Order Dialog */}
-      <Dialog open={isPODialogOpen} onOpenChange={setIsPODialogOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{editingPO ? 'Edit Purchase Order' : 'Add New Purchase Order'}</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handlePOSubmit}>
-            <div className="grid gap-4 py-4">
-              <div className="grid gap-2">
-                <Label htmlFor="SupplierID">Supplier ID * (FK - int)</Label>
-                <Input id="SupplierID" name="SupplierID" type="number" defaultValue={editingPO?.SupplierID} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="OrderDate">Order Date * (date)</Label>
-                <Input id="OrderDate" name="OrderDate" type="date" defaultValue={editingPO?.OrderDate} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="ExpectedDeliveryDate">Expected Delivery Date * (date)</Label>
-                <Input id="ExpectedDeliveryDate" name="ExpectedDeliveryDate" type="date" defaultValue={editingPO?.ExpectedDeliveryDate} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="Status">Status * (enum)</Label>
-                <Select name="Status" defaultValue={editingPO?.Status} required>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.values(PurchaseOrderStatus).map(status => (
-                      <SelectItem key={status} value={status}>{status}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="TotalAmount">Total Amount * (decimal)</Label>
-                <Input id="TotalAmount" name="TotalAmount" type="number" step="0.01" defaultValue={editingPO?.TotalAmount} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="CreatedByStaffID">Created By Staff ID * (FK - int)</Label>
-                <Input id="CreatedByStaffID" name="CreatedByStaffID" type="number" defaultValue={editingPO?.CreatedByStaffID} required />
-              </div>
+            <div className="space-y-2">
+              <Label>Contact Info</Label>
+              <Input
+                value={newSupplierContact}
+                onChange={(e) => setNewSupplierContact(e.target.value)}
+                placeholder="Phone, email, etc."
+              />
             </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setIsPODialogOpen(false)}>Cancel</Button>
-              <Button type="submit">Save</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* PO Item Dialog */}
-      <Dialog open={isPOItemDialogOpen} onOpenChange={setIsPOItemDialogOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{editingPOItem ? 'Edit PO Item' : 'Add New PO Item'}</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handlePOItemSubmit}>
-            <div className="grid gap-4 py-4">
-              <div className="grid gap-2">
-                <Label htmlFor="PurchaseOrderID">Purchase Order ID * (FK - int)</Label>
-                <Input id="PurchaseOrderID" name="PurchaseOrderID" type="number" defaultValue={editingPOItem?.PurchaseOrderID} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="InventoryID">Inventory ID * (FK - int)</Label>
-                <Input id="InventoryID" name="InventoryID" type="number" defaultValue={editingPOItem?.InventoryID} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="Quantity">Quantity * (int)</Label>
-                <Input id="Quantity" name="Quantity" type="number" defaultValue={editingPOItem?.Quantity} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="UnitPrice">Unit Price * (decimal)</Label>
-                <Input id="UnitPrice" name="UnitPrice" type="number" step="0.01" defaultValue={editingPOItem?.UnitPrice} required />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setIsPOItemDialogOpen(false)}>Cancel</Button>
-              <Button type="submit">Save</Button>
-            </DialogFooter>
-          </form>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setSupplierDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button onClick={handleAddSupplier}>Add Supplier</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

@@ -3,22 +3,20 @@ import {
   UtensilsCrossed,
   Package,
   Truck,
-  MessageSquare,
   ShoppingCart,
-  Box,
   FileText,
   Menu as MenuIcon,
   AlertTriangle,
+  Settings as SettingsIcon,
 } from 'lucide-react';
 import { Login } from './pages/Login';
 import { MenuManagement } from './components/MenuManagement';
 import { InventoryManagement } from './components/InventoryManagement';
 import { DeliveryManagement } from './components/DeliveryManagement';
-import { ComplaintManagement } from './components/ComplaintManagement';
 import { OrderManagement } from './components/OrderManagement';
-import { RawMaterialsManagement } from './components/RawMaterialsManagement';
 import { FinancialReports } from './components/FinancialReports';
 import { POSPage } from './components/POSPage';
+import { Settings } from './components/Settings';
 import { ThemeProvider } from 'next-themes';
 import { Button } from './components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card';
@@ -35,54 +33,21 @@ type NavigationItem = {
   component: React.ReactNode;
 };
 
-const navigationItems: NavigationItem[] = [
-  {
-    id: 'menu',
-    label: 'Menu & Pricing',
-    icon: <UtensilsCrossed className="h-5 w-5" />,
-    component: <MenuManagement />
-  },
-  {
-    id: 'inventory',
-    label: 'Inventory',
-    icon: <Package className="h-5 w-5" />,
-    component: <InventoryManagement />
-  },
-  {
-    id: 'delivery',
-    label: 'Delivery & PO',
-    icon: <Truck className="h-5 w-5" />,
-    component: <DeliveryManagement />
-  },
-  {
-    id: 'complaints',
-    label: 'Complaints',
-    icon: <MessageSquare className="h-5 w-5" />,
-    component: <ComplaintManagement />
-  },
-  {
-    id: 'orders',
-    label: 'Orders & Payments',
-    icon: <ShoppingCart className="h-5 w-5" />,
-    component: <OrderManagement />
-  },
-  {
-    id: 'raw-materials',
-    label: 'Raw Materials',
-    icon: <Box className="h-5 w-5" />,
-    component: <RawMaterialsManagement />
-  },
-  {
-    id: 'reports',
-    label: 'Financial Reports',
-    icon: <FileText className="h-5 w-5" />,
-    component: <FinancialReports />
-  }
+// Navigation items are built inside App() so DeliveryManagement gets the currentUser prop.
+// Other items don't need it, so they're defined statically here and combined in App.
+const staticNavigationItems: Omit<NavigationItem, 'component'>[] = [
+  { id: 'pos', label: 'POS / Create Order', icon: <ShoppingCart className="h-5 w-5" /> },
+  { id: 'menu', label: 'Menu & Pricing', icon: <UtensilsCrossed className="h-5 w-5" /> },
+  { id: 'inventory', label: 'Inventory', icon: <Package className="h-5 w-5" /> },
+  { id: 'delivery', label: 'Delivery & PO', icon: <Truck className="h-5 w-5" /> },
+  { id: 'orders', label: 'Orders & Payments', icon: <ShoppingCart className="h-5 w-5" /> },
+  { id: 'reports', label: 'Financial Reports', icon: <FileText className="h-5 w-5" /> },
+  { id: 'settings', label: 'Settings', icon: <SettingsIcon className="h-5 w-5" /> },
 ];
 
-const STAFF_HIDDEN_NAV_IDS = ['menu', 'inventory', 'delivery', 'raw-materials', 'reports'];
+const STAFF_HIDDEN_NAV_IDS = ['menu', 'inventory', 'delivery', 'reports', 'settings'];
 
-function Dashboard({ onNavigate, onNavigateToPOS }: { onNavigate: (view: string) => void; onNavigateToPOS: () => void }) {
+function Dashboard({ onNavigate }: { onNavigate: (view: string) => void }) {
   const [stats, setStats] = useState({
     totalRevenue: 0,
     todayOrders: 0,
@@ -105,7 +70,7 @@ function Dashboard({ onNavigate, onNavigateToPOS }: { onNavigate: (view: string)
 
   const handleCreateOrder = () => {
     console.log('🛒 Quick Action: Create New Order clicked');
-    onNavigateToPOS();
+    onNavigate('pos');
   };
 
   const handleAddMenuItem = () => {
@@ -220,9 +185,24 @@ function Dashboard({ onNavigate, onNavigateToPOS }: { onNavigate: (view: string)
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [currentView, setCurrentView] = useState<'dashboard' | 'pos'>('dashboard');
   const [activeView, setActiveView] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Map of components by nav id — DeliveryManagement needs currentUser
+  const componentMap: Record<string, React.ReactNode> = {
+    pos: <POSPage />,
+    menu: <MenuManagement />,
+    inventory: <InventoryManagement />,
+    delivery: <DeliveryManagement currentUser={currentUser!} />,
+    orders: <OrderManagement />,
+    reports: <FinancialReports />,
+    settings: <Settings />,
+  };
+
+  const navigationItems: NavigationItem[] = staticNavigationItems.map((item) => ({
+    ...item,
+    component: componentMap[item.id],
+  }));
 
   const visibleNavItems =
     currentUser?.role === 'staff'
@@ -238,14 +218,11 @@ export default function App() {
   }
 
   const renderContent = () => {
-    if (currentView === 'pos') {
-      return <POSPage onBack={() => setCurrentView('dashboard')} />;
-    }
     if (activeView === 'dashboard') {
-      return <Dashboard onNavigate={setActiveView} onNavigateToPOS={() => setCurrentView('pos')} />;
+      return <Dashboard onNavigate={setActiveView} />;
     }
     const item = navigationItems.find(i => i.id === activeView);
-    return item?.component || <Dashboard onNavigate={setActiveView} onNavigateToPOS={() => setCurrentView('pos')} />;
+    return item?.component || <Dashboard onNavigate={setActiveView} />;
   };
 
   return (
